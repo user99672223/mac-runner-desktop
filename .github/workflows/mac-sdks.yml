@@ -1,0 +1,66 @@
+# SDK inventory: lists every Xcode on a GitHub-hosted macOS runner and the
+# iOS / tvOS SDKs and simulator runtimes that ship with it. Read-only; nothing
+# is copied off the runner.
+name: mac-sdks
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/mac-sdks]
+    paths: [.github/workflows/mac-sdks.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  sdks:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - name: Machine and default Xcode
+        run: |
+          sw_vers; uname -m
+          xcode-select -p
+          xcodebuild -version
+
+      - name: SDKs in the default Xcode
+        run: xcodebuild -showsdks
+
+      - name: iOS and tvOS SDKs in every installed Xcode
+        run: |
+          {
+            echo "## ${{ matrix.runner }}: iOS and tvOS SDKs per Xcode"
+            echo
+            echo "| Xcode | Platform | SDK |"
+            echo "|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for x in /Applications/Xcode*.app; do
+            [ -L "$x" ] && continue
+            ver=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$x/Contents/Info.plist" 2>/dev/null || basename "$x")
+            for p in iPhoneOS iPhoneSimulator AppleTVOS AppleTVSimulator; do
+              d="$x/Contents/Developer/Platforms/$p.platform/Developer/SDKs"
+              [ -d "$d" ] || continue
+              for s in "$d"/*.sdk; do
+                [ -L "$s" ] && continue
+                v=$(/usr/libexec/PlistBuddy -c 'Print :Version' "$s/SDKSettings.plist" 2>/dev/null || echo '?')
+                echo "RESULT Xcode $ver  $p  $v"
+                echo "| $ver | $p | $v |" >> "$GITHUB_STEP_SUMMARY"
+              done
+            done
+          done
+
+      - name: Simulator runtimes installed
+        run: |
+          xcrun simctl list runtimes | tee /tmp/runtimes.txt
+          {
+            echo
+            echo "## ${{ matrix.runner }}: simulator runtimes"
+            echo
+            echo '```'
+            grep -E 'iOS|tvOS' /tmp/runtimes.txt || echo "none"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
